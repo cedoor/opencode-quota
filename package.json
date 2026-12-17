@@ -1,0 +1,14 @@
+{
+  "name": "opencode-quota",
+  "version": "1.0.0",
+  "description": "OpenCode Desktop quotas for OpenAI and Claude.",
+  "type": "module",
+  "exports": {
+    ".": "./server.js",
+    "./gui-experimental": "./gui/plugin.toml"
+  },
+  "files": ["server.js", "gui"],
+  "dependencies": {
+    "@opencode/plugin": "^2.5.1"
+  }
+}
