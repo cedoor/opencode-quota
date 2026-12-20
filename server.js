@@ -1,11 +1,10 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { Plugin } from '@opencode/plugin'
 import { Rpc } from '@opencode/plugin/rpc'
-import lockfile from 'proper-lockfile'
 
 const Quota = Rpc.define({
   id: 'quota',
@@ -70,11 +69,7 @@ async function readClaudeCredentials(file) {
   }
 }
 
-function needsClaudeRefresh(login) {
-  return login?.refreshToken
-    && !(login.refreshTokenExpiresAt <= Date.now())
-    && !(login.expiresAt > Date.now() + 60000)
-}
+let claudeRefresh
 
 async function claudeLogin() {
   const directory = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
@@ -87,26 +82,13 @@ async function claudeLogin() {
   }
   const file = join(directory, '.credentials.json')
   const login = (await readClaudeCredentials(file))?.claudeAiOauth
-  if (!needsClaudeRefresh(login)) return login
-
-  // Claude Code also takes the legacy directory lock before refreshing.
-  const controller = new AbortController()
-  const release = await lockfile.lock(directory, {
-    stale: 60000,
-    update: 5000,
-    retries: { retries: 4, minTimeout: 250, maxTimeout: 1000 },
-    onCompromised: error => controller.abort(error),
-  })
-  try {
-    const current = (await readClaudeCredentials(file))?.claudeAiOauth
-    if (!needsClaudeRefresh(current)) return current
-    return await refreshClaudeCredentials(file, directory, current, controller.signal)
-  } finally {
-    if (!controller.signal.aborted) await release()
-  }
+  if (!login?.refreshToken || login.refreshTokenExpiresAt <= Date.now() || login.expiresAt > Date.now() + 60000) return login
+  // Concurrent requests share one refresh, so the refresh token is used only once.
+  claudeRefresh ??= refreshClaudeCredentials(file, login).finally(() => { claudeRefresh = undefined })
+  return claudeRefresh
 }
 
-async function refreshClaudeCredentials(file, directory, login, signal) {
+async function refreshClaudeCredentials(file, login) {
   const response = await fetch('https://platform.claude.com/v1/oauth/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -117,7 +99,7 @@ async function refreshClaudeCredentials(file, directory, login, signal) {
       scope: login.scopes?.join(' '),
     }),
     redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    signal: AbortSignal.timeout(8000),
   })
   if (!response.ok) return login
   const data = await response.json()
@@ -128,7 +110,6 @@ async function refreshClaudeCredentials(file, directory, login, signal) {
   const credentials = await readClaudeCredentials(file)
   const current = credentials?.claudeAiOauth
   if (current?.accessToken !== login.accessToken || current?.refreshToken !== login.refreshToken) return current
-  signal.throwIfAborted()
   credentials.claudeAiOauth = {
     ...current,
     accessToken: data.access_token,
@@ -136,14 +117,8 @@ async function refreshClaudeCredentials(file, directory, login, signal) {
     expiresAt: Date.now() + data.expires_in * 1000,
     ...data.refresh_token_expires_in && { refreshTokenExpiresAt: Date.now() + data.refresh_token_expires_in * 1000 },
   }
-  const temporary = await mkdtemp(join(directory, '.quota-'))
-  try {
-    const updated = join(temporary, 'credentials.json')
-    await writeFile(updated, JSON.stringify(credentials), { mode: 0o600 })
-    await rename(updated, file)
-  } finally {
-    await rm(temporary, { recursive: true, force: true })
-  }
+  await writeFile(`${file}.tmp`, JSON.stringify(credentials), { mode: 0o600 })
+  await rename(`${file}.tmp`, file)
   return credentials.claudeAiOauth
 }
 
