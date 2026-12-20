@@ -1,7 +1,7 @@
 {
   "name": "opencode-quota",
   "version": "1.0.0",
-  "description": "OpenCode Desktop quotas for OpenAI and Claude.",
+  "description": "OpenCode quotas for OpenAI and Claude.",
   "type": "module",
   "exports": {
     ".": "./server.js",
@@ -9,6 +9,7 @@
   },
   "files": ["server.js", "gui"],
   "dependencies": {
-    "@opencode/plugin": "^2.5.1"
+    "@opencode/plugin": "^2.5.1",
+    "proper-lockfile": "^4.1.2"
   }
 }

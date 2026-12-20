@@ -1,12 +1,16 @@
 # opencode-quota
 
-OpenCode Desktop plugin that shows 5-hour and weekly quota for OpenAI and Claude in a titlebar dialog.
+OpenCode plugin that shows remaining 5-hour and weekly quotas for OpenAI and Claude.
 
 ## Install
 
 ```sh
 opencode plugin add github:cedoor/opencode-quota
 ```
+
+## Usage
+
+Run `/quota` in a session. OpenCode shows the current quotas in a form without starting an agent turn or using tokens. OpenCode Desktop also shows a **Quota** button in the title bar.
 
 ## Requirements
 
@@ -16,4 +20,4 @@ opencode plugin add github:cedoor/opencode-quota
 ## Notes
 
 - Uses unofficial usage endpoints; they may change without notice.
-- Quota refreshes when the dialog opens or when you press Refresh.
+- When the Claude Code token in `~/.claude/.credentials.json` has expired, the plugin refreshes it and saves the new tokens to that file, as Claude Code does.
