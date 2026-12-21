@@ -91,7 +91,8 @@ async function claudeLogin() {
 async function refreshClaudeCredentials(file, login) {
   const response = await fetch('https://platform.claude.com/v1/oauth/token', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    // Requests with OpenCode's default user agent are rate limited.
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'opencode-quota' },
     body: JSON.stringify({
       grant_type: 'refresh_token',
       refresh_token: login.refreshToken,
