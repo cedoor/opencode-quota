@@ -36,7 +36,7 @@ module.exports = plugin.defineWindow((ctx) => {
       snapshot = next
       error = null
     } catch (e) {
-      error = String(e?.message || e)
+      error = e instanceof Error ? e.message : String(e)
     } finally {
       loading = false
       update()

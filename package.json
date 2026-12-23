@@ -9,6 +9,6 @@
   },
   "files": ["server.js", "gui"],
   "dependencies": {
-    "@opencode/plugin": "^2.5.1"
+    "@opencode/plugin": "^2.6.7"
   }
 }
