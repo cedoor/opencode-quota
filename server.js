@@ -21,7 +21,6 @@ const Quota = Rpc.define({
   events: {},
 })
 const PROVIDERS = { anthropic: 'Claude', openai: 'OpenAI' }
-const resetTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' })
 const run = promisify(execFile)
 
 async function oauth(ctx, id) {
@@ -72,17 +71,21 @@ async function readClaudeCredentials(file) {
 let claudeRefresh
 
 async function claudeLogin() {
+  let expired
   const directory = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
   if (process.platform === 'darwin' && directory === join(homedir(), '.claude')) {
     try {
       const { stdout } = await run('/usr/bin/security', ['find-generic-password', '-s', 'Claude Code-credentials', '-w'], { timeout: 3000 })
       const login = JSON.parse(stdout).claudeAiOauth
       if (login?.accessToken && !(login.expiresAt <= Date.now())) return login
+      expired = login
     } catch {}
   }
   const file = join(directory, '.credentials.json')
   const login = (await readClaudeCredentials(file))?.claudeAiOauth
-  if (!login?.refreshToken || login.refreshTokenExpiresAt <= Date.now() || login.expiresAt > Date.now() + 60000) return login
+  // Only report the expired Keychain login: refreshing it here would use up Claude Code's refresh token.
+  if (!login) return expired
+  if (!login.refreshToken || login.refreshTokenExpiresAt <= Date.now() || login.expiresAt > Date.now() + 60000) return login
   // Concurrent requests share one refresh, so the refresh token is used only once.
   claudeRefresh ??= refreshClaudeCredentials(file, login).finally(() => { claudeRefresh = undefined })
   return claudeRefresh
@@ -126,7 +129,8 @@ async function refreshClaudeCredentials(file, login) {
 async function anthropic(ctx, signal) {
   const credential = await oauth(ctx, 'anthropic')
   const login = credential ? { accessToken: credential.access } : await claudeLogin()
-  if (!login?.accessToken || login.expiresAt <= Date.now()) return { error: 'Sign in to Claude Code.' }
+  if (!login?.accessToken) return { error: 'Sign in to Claude Code.' }
+  if (login.expiresAt <= Date.now()) return { error: 'Session expired. Open Claude Code to renew it.' }
   const data = await usage('https://api.anthropic.com/api/oauth/usage', login.accessToken,
     { 'anthropic-beta': 'oauth-2025-04-20' }, signal)
   const plan = login.subscriptionType
@@ -150,13 +154,22 @@ async function refresh(ctx, signal) {
   return { providers, generatedAtMs: Date.now() }
 }
 
+function timeLeft(ms) {
+  const minutes = Math.max(0, Math.ceil(ms / 60000))
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor(minutes % 1440 / 60)
+  if (days) return `${days}d ${hours}h`
+  return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`
+}
+
 function format({ providerId, rows, error }) {
   const lines = [PROVIDERS[providerId]]
   for (const { window, percentRemaining, resetsAt } of rows) {
     const remaining = Math.round(Math.max(0, Math.min(100, percentRemaining)))
     const reset = Date.parse(resetsAt)
-    const suffix = Number.isFinite(reset) ? ` · Resets ${resetTime.format(reset)} UTC` : ''
-    lines.push(`${window === 'week' ? 'Weekly' : '5-hour'}: ${remaining}% left${suffix}`)
+    const filled = Math.round(remaining / 10)
+    const suffix = Number.isFinite(reset) ? ` · Resets in ${timeLeft(reset - Date.now())}` : ''
+    lines.push(`${window === 'week' ? 'Weekly' : '5-hour'}: ${remaining}% left${suffix}`, '█'.repeat(filled) + '░'.repeat(10 - filled))
   }
   if (error || !rows.length) lines.push(error || 'No data.')
   return lines.join('\n')
@@ -166,6 +179,19 @@ export default Plugin.define({
   id: 'quota',
   async setup(ctx) {
     await ctx.rpc.register(Quota, { refresh: (_input, { signal }) => refresh(ctx, signal) })
+    await ctx.tool.transform((editor) => {
+      editor.add({
+        name: 'quota',
+        description: "Get the remaining 5-hour and weekly quota, with reset times, of the user's Claude and OpenAI subscriptions. Use it when the user asks about quota or before starting large work. Do not poll it.",
+        input: Quota.methods.refresh.input,
+        output: Quota.methods.refresh.output,
+        options: { codemode: true },
+        execute: async (_input, { signal }) => {
+          const output = await refresh(ctx, signal)
+          return { output, content: JSON.stringify(output) }
+        },
+      })
+    })
     await ctx.command.transform((editor) => {
       editor.add({
         name: 'quota',

@@ -12,6 +12,8 @@ opencode plugin add github:cedoor/opencode-quota
 
 Run `/quota` in a session. OpenCode shows the current quotas in a form without starting an agent turn or using tokens. OpenCode Desktop also shows a **Quota** button in the title bar.
 
+Agents can read the same quotas with the `quota` tool, available in Code Mode.
+
 ## Requirements
 
 - OpenAI: sign in with ChatGPT in OpenCode (`openai` OAuth login).
